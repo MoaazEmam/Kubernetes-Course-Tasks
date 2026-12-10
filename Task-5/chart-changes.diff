@@ -1,0 +1,167 @@
+diff -ruN k8s-course/Task-3/webapp-stack/Chart.yaml webapp-gitops/charts/webapp-stack/Chart.yaml
+--- k8s-course/Task-3/webapp-stack/Chart.yaml	2026-12-10 22:52:52.607764540 +0200
++++ webapp-gitops/charts/webapp-stack/Chart.yaml	2026-12-10 23:10:12.337258798 +0200
+@@ -2,5 +2,5 @@
+ name: webapp-stack
+ description: FastAPI guestbook with a MySQL write server and read replicas (Task 3)
+ type: application
+-version: 0.1.0 #version of the chart itself
+-appVersion: "task3" #version of the app it deploys
++version: 0.2.0 #version of the chart itself
++appVersion: "task5" #version of the app it deploys
+diff -ruN k8s-course/Task-3/webapp-stack/templates/mysql-read.yaml webapp-gitops/charts/webapp-stack/templates/mysql-read.yaml
+--- k8s-course/Task-3/webapp-stack/templates/mysql-read.yaml	2026-12-10 22:52:31.529741424 +0200
++++ webapp-gitops/charts/webapp-stack/templates/mysql-read.yaml	2026-12-10 23:10:12.337384294 +0200
+@@ -53,16 +53,22 @@
+             - name: mysql-data
+               mountPath: /var/lib/mysql
+               subPathExpr: read/$(POD_NAME) #one folder per Pod, all Pods share one spec
+-          readinessProbe:
++          startupProbe: #first start creates the database: up to 36 x 5 s = 3 min
+             exec:
+-              command: ["mysqladmin", "ping", "-h", "127.0.0.1"]
+-            initialDelaySeconds: 10
++              command: ["sh", "-c", 'mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD"']
+             periodSeconds: 5
++            timeoutSeconds: 5
++            failureThreshold: 36
+           livenessProbe:
+             exec:
+-              command: ["mysqladmin", "ping", "-h", "127.0.0.1"]
+-            initialDelaySeconds: 60
++              command: ["sh", "-c", 'mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD"']
+             periodSeconds: 10
++            timeoutSeconds: 5
++          readinessProbe: #a real query, not only "the process answers"
++            exec:
++              command: ["sh", "-c", 'mysql -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SELECT 1"']
++            periodSeconds: 5
++            timeoutSeconds: 5
+       volumes:
+         - name: mysql-data
+           persistentVolumeClaim:
+diff -ruN k8s-course/Task-3/webapp-stack/templates/mysql-write.yaml webapp-gitops/charts/webapp-stack/templates/mysql-write.yaml
+--- k8s-course/Task-3/webapp-stack/templates/mysql-write.yaml	2026-12-10 22:52:31.528309893 +0200
++++ webapp-gitops/charts/webapp-stack/templates/mysql-write.yaml	2026-12-10 23:10:12.337351263 +0200
+@@ -60,16 +60,22 @@
+             - name: mysql-data
+               mountPath: /var/lib/mysql
+               subPath: write #only the folder write/ of the volume
+-          readinessProbe:
++          startupProbe: #first start creates the database: up to 36 x 5 s = 3 min
+             exec:
+-              command: ["mysqladmin", "ping", "-h", "127.0.0.1"]
+-            initialDelaySeconds: 10
++              command: ["sh", "-c", 'mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD"']
+             periodSeconds: 5
++            timeoutSeconds: 5
++            failureThreshold: 36
+           livenessProbe:
+             exec:
+-              command: ["mysqladmin", "ping", "-h", "127.0.0.1"]
+-            initialDelaySeconds: 60 #first start initializes the database and takes time
++              command: ["sh", "-c", 'mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD"']
+             periodSeconds: 10
++            timeoutSeconds: 5
++          readinessProbe: #a real query, not only "the process answers"
++            exec:
++              command: ["sh", "-c", 'mysql -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SELECT 1"']
++            periodSeconds: 5
++            timeoutSeconds: 5
+       volumes:
+         - name: mysql-data
+           persistentVolumeClaim:
+diff -ruN k8s-course/Task-3/webapp-stack/templates/pdb.yaml webapp-gitops/charts/webapp-stack/templates/pdb.yaml
+--- k8s-course/Task-3/webapp-stack/templates/pdb.yaml	1970-01-01 02:00:00.000000000 +0200
++++ webapp-gitops/charts/webapp-stack/templates/pdb.yaml	2026-12-10 23:10:12.340422305 +0200
+@@ -0,0 +1,10 @@
++apiVersion: policy/v1
++kind: PodDisruptionBudget
++metadata:
++  name: webapp-api
++  namespace: {{ .Release.Namespace }}
++spec:
++  minAvailable: {{ .Values.app.pdb.minAvailable }} #limits voluntary evictions (drain), not node crashes
++  selector:
++    matchLabels:
++      app: webapp-api
+diff -ruN k8s-course/Task-3/webapp-stack/templates/webapp.yaml webapp-gitops/charts/webapp-stack/templates/webapp.yaml
+--- k8s-course/Task-3/webapp-stack/templates/webapp.yaml	2026-12-10 22:52:31.530943941 +0200
++++ webapp-gitops/charts/webapp-stack/templates/webapp.yaml	2026-12-10 23:10:12.337305097 +0200
+@@ -7,6 +7,11 @@
+     app: webapp-api
+ spec:
+   replicas: {{ .Values.app.replicaCount }}
++  strategy:
++    type: RollingUpdate
++    rollingUpdate:
++      maxSurge: 1 #one extra new Pod at a time
++      maxUnavailable: 0 #an old Pod goes only after a new one is ready
+   selector:
+     matchLabels:
+       app: webapp-api
+@@ -15,6 +20,7 @@
+       labels:
+         app: webapp-api
+     spec:
++      terminationGracePeriodSeconds: 30 #preStop + SIGTERM handling must fit in here
+       containers:
+         - name: webapp-api
+           image: "{{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}"
+@@ -25,6 +31,8 @@
+             - configMapRef:
+                 name: webapp-config
+           env:
++            - name: APP_VERSION #/api/info shows the tag that is deployed
++              value: {{ .Values.app.image.tag | quote }}
+             - name: MYSQL_USER
+               valueFrom:
+                 secretKeyRef:
+@@ -35,17 +43,28 @@
+                 secretKeyRef:
+                   name: mysql-secret
+                   key: app-password
+-          readinessProbe:
++          startupProbe: #holds liveness/readiness back until the process is up
+             httpGet:
+               path: /health
+               port: 8000
+-            periodSeconds: 5
+-          livenessProbe:
++            periodSeconds: 2
++            failureThreshold: 30
++          livenessProbe: #process only: a slow database must not restart every app Pod
+             httpGet:
+               path: /health
+               port: 8000
+-            initialDelaySeconds: 10
+             periodSeconds: 10
++            failureThreshold: 3
++          readinessProbe: #/ready checks both MySQL servers: no traffic until they answer
++            httpGet:
++              path: {{ .Values.app.readinessPath }}
++              port: 8000
++            periodSeconds: 5
++            failureThreshold: 2
++          lifecycle:
++            preStop: #give ingress-nginx time to drop this Pod from its endpoints before SIGTERM
++              exec:
++                command: ["sleep", "5"]
+ ---
+ apiVersion: v1
+ kind: Service
+diff -ruN k8s-course/Task-3/webapp-stack/values.yaml webapp-gitops/charts/webapp-stack/values.yaml
+--- k8s-course/Task-3/webapp-stack/values.yaml	2026-12-10 22:52:52.608157260 +0200
++++ webapp-gitops/charts/webapp-stack/values.yaml	2026-12-10 23:10:12.337184325 +0200
+@@ -4,7 +4,10 @@
+   replicaCount: 2
+   image:
+     repository: webapp-api
+-    tag: task3
++    tag: task5
++  readinessPath: /ready #task3 has no /ready: an environment on task3 sets /health
++  pdb:
++    minAvailable: 1 #a drain never evicts the last ready app Pod
+ 
+ mysql:
+   write:

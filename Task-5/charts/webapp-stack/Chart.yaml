@@ -1,0 +1,6 @@
+apiVersion: v2
+name: webapp-stack
+description: FastAPI guestbook with a MySQL write server and read replicas (Task 3)
+type: application
+version: 0.2.0 #version of the chart itself
+appVersion: "task5" #version of the app it deploys

@@ -1,0 +1,80 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webapp-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: webapp-api
+spec:
+  replicas: {{ .Values.app.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1 #one extra new Pod at a time
+      maxUnavailable: 0 #an old Pod goes only after a new one is ready
+  selector:
+    matchLabels:
+      app: webapp-api
+  template:
+    metadata:
+      labels:
+        app: webapp-api
+    spec:
+      terminationGracePeriodSeconds: 30 #preStop + SIGTERM handling must fit in here
+      containers:
+        - name: webapp-api
+          image: "{{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          envFrom: #all ConfigMap keys become env vars with the same names
+            - configMapRef:
+                name: webapp-config
+          env:
+            - name: APP_VERSION #/api/info shows the tag that is deployed
+              value: {{ .Values.app.image.tag | quote }}
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: app-user
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: app-password
+          startupProbe: #holds liveness/readiness back until the process is up
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe: #process only: a slow database must not restart every app Pod
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe: #/ready checks both MySQL servers: no traffic until they answer
+            httpGet:
+              path: {{ .Values.app.readinessPath }}
+              port: 8000
+            periodSeconds: 5
+            failureThreshold: 2
+          lifecycle:
+            preStop: #give ingress-nginx time to drop this Pod from its endpoints before SIGTERM
+              exec:
+                command: ["sleep", "5"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: webapp-api
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app: webapp-api
+  ports:
+    - port: 80
+      targetPort: 8000

@@ -1,0 +1,36 @@
+#Defaults for the webapp-stack chart. Override with --set or -f my-values.yaml.
+
+app:
+  replicaCount: 2
+  image:
+    repository: webapp-api
+    tag: task5
+  readinessPath: /ready #task3 has no /ready: an environment on task3 sets /health
+  pdb:
+    minAvailable: 1 #a drain never evicts the last ready app Pod
+
+mysql:
+  write:
+    replicaCount: 1
+    image:
+      repository: webapp-mysql
+      tag: task3
+  read:
+    replicaCount: 2
+    image:
+      repository: webapp-mysql
+      tag: task3
+  auth: #lab values from the task; in real projects these don't go in git
+    rootPassword: rootpass123
+    user: webapp
+    password: webapp123
+    replicationUser: repl
+    replicationPassword: repl123
+
+storage:
+  pv:
+    size: 2Gi
+    hostPath: /data/webapp-mysql
+    node: k8s-w1 #hostPath is on one node; all 3 MySQL Pods are pinned to it
+  pvc:
+    size: 2Gi
