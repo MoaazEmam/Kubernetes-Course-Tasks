@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql-read
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: mysql
+    role: read
+spec:
+  replicas: {{ .Values.mysql.read.replicaCount }}
+  selector:
+    matchLabels:
+      app: mysql
+      role: read
+  template:
+    metadata:
+      labels:
+        app: mysql
+        role: read
+    spec:
+      containers:
+        - name: mysql
+          image: "{{ .Values.mysql.read.image.repository }}:{{ .Values.mysql.read.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3306
+          env: #no APP_DB_*: a replica copies the database, users and data from the source
+            - name: MYSQL_ROLE
+              value: replica
+            - name: MYSQL_SOURCE_HOST
+              value: mysql-write #the write Service name
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: root-password
+            - name: MYSQL_REPL_USER
+              value: {{ .Values.mysql.auth.replicationUser | quote }}
+            - name: MYSQL_REPL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: replication-password
+            - name: POD_NAME #Downward API: values from the Pod itself
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_IP #the image builds a unique server_id from it
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          volumeMounts:
+            - name: mysql-data
+              mountPath: /var/lib/mysql
+              subPathExpr: read/$(POD_NAME) #one folder per Pod, all Pods share one spec
+          readinessProbe:
+            exec:
+              command: ["mysqladmin", "ping", "-h", "127.0.0.1"]
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["mysqladmin", "ping", "-h", "127.0.0.1"]
+            initialDelaySeconds: 60
+            periodSeconds: 10
+      volumes:
+        - name: mysql-data
+          persistentVolumeClaim:
+            claimName: mysql-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-read
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app: mysql
+    role: read
+  ports:
+    - port: 3306
+      targetPort: 3306

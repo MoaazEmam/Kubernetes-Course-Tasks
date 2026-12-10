@@ -1,0 +1,9 @@
+{{ .Chart.Name }} installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+  webapp-api   {{ .Values.app.replicaCount }} replicas  {{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}
+  mysql-write  {{ .Values.mysql.write.replicaCount }} replica   {{ .Values.mysql.write.image.repository }}:{{ .Values.mysql.write.image.tag }}
+  mysql-read   {{ .Values.mysql.read.replicaCount }} replicas  {{ .Values.mysql.read.image.repository }}:{{ .Values.mysql.read.image.tag }}
+
+Watch the Pods:      kubectl get pods -n {{ .Release.Namespace }} -w
+Replication status:  kubectl logs deploy/mysql-read -n {{ .Release.Namespace }}
+Open the app:        port-forward the ingress-nginx controller, then http://localhost:8081

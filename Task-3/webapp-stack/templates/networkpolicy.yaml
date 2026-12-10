@@ -1,0 +1,21 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mysql-allow-app
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector: #applies to all 3 MySQL Pods; once selected, all other ingress is denied
+    matchLabels:
+      app: mysql
+  policyTypes: [Ingress]
+  ingress:
+    - from: #two items = OR
+        - podSelector:
+            matchLabels:
+              app: webapp-api
+        - podSelector: #replicas pull the binlog from mysql-write
+            matchLabels:
+              app: mysql
+      ports:
+        - protocol: TCP
+          port: 3306

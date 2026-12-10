@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: webapp-config
+  namespace: {{ .Release.Namespace }}
+data:
+  APP_TITLE: "hello in MLOPS MENA COMMUNITY"
+  APP_ENV: dev
+  MYSQL_WRITE_HOST: mysql-write #Service names = DNS names; MYSQL_HOST is gone, task3 reads these two
+  MYSQL_READ_HOST: mysql-read
+  MYSQL_PORT: "3306" #must be a string
+  MYSQL_DATABASE: webapp
